@@ -120,6 +120,11 @@ Our mission is to democratize access to state legislation information and empowe
    GEMINI_API_KEY=your_gemini_api_key
    ```
 
+   Optional: set `VAQUILL_API_KEY` to enable statute, regulation and case law lookup through Vaquill AI (`src/services/vaquillStatuteService.ts`). It is off when the variable is unset.
+   ```env
+   VAQUILL_API_KEY=your_vaquill_api_key
+   ```
+
 4. **Run the development server**
    ```bash
    npm run dev
