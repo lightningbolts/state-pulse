@@ -54,6 +54,35 @@ describe('vaquillStatuteService', () => {
     expect(fetchMock.mock.calls[0][0]).toBe('https://api.vaquill.ai/api/v1/us/cases/search');
   });
 
+  it('turns null fields into undefined and drops rows without an actId', async () => {
+    vi.stubEnv('VAQUILL_API_KEY', 'test-key');
+    fetchMock.mockResolvedValue(
+      jsonResponse({ results: [{ actId: 'a1', title: null, citation: 'X' }, { actId: null, title: 'no id' }, null] })
+    );
+    const results = await searchStatutes('x');
+    expect(results).toEqual([
+      { actId: 'a1', citation: 'X', title: undefined, sectionTitle: undefined, excerpt: undefined, sourceUrl: undefined, htmlUrl: undefined },
+    ]);
+  });
+
+  it('returns null for an empty section body and falls back to non-empty content', async () => {
+    vi.stubEnv('VAQUILL_API_KEY', 'test-key');
+    fetchMock.mockResolvedValueOnce(jsonResponse({ plain: '', content: null }));
+    expect(await getSectionBody('a1')).toBeNull();
+    fetchMock.mockResolvedValueOnce(jsonResponse({ plain: '', content: 'content text' }));
+    expect(await getSectionBody('a1')).toBe('content text');
+  });
+
+  it('drops case passages with a missing id or empty text', async () => {
+    vi.stubEnv('VAQUILL_API_KEY', 'test-key');
+    fetchMock.mockResolvedValue(
+      jsonResponse({ results: [{ citation: null, passages: [{ opinionId: 9, text: 'p' }, { opinionId: null, text: 'q' }, { opinionId: '2', text: '' }] }] })
+    );
+    const [result] = await searchCases('x');
+    expect(result.citation).toBeUndefined();
+    expect(result.passages).toEqual([{ opinionId: '9', text: 'p' }]);
+  });
+
   it('throws on a non-OK response', async () => {
     vi.stubEnv('VAQUILL_API_KEY', 'test-key');
     fetchMock.mockResolvedValue(jsonResponse({}, false, 401));

@@ -32,7 +32,48 @@ export function isVaquillEnabled(): boolean {
   return Boolean(process.env.VAQUILL_API_KEY);
 }
 
-async function vaquillRequest<T>(path: string, init: { method: 'GET' | 'POST'; body?: unknown }): Promise<T | null> {
+/** Returns the value if it is a non-empty string, otherwise undefined (the API may send null). */
+function str(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function resultsOf(data: unknown): unknown[] {
+  return isRecord(data) && Array.isArray(data.results) ? data.results : [];
+}
+
+function toStatuteResult(raw: unknown): VaquillStatuteResult | null {
+  if (!isRecord(raw)) return null;
+  const actId = str(raw.actId);
+  if (!actId) return null;
+  return {
+    actId,
+    citation: str(raw.citation),
+    title: str(raw.title),
+    sectionTitle: str(raw.sectionTitle),
+    excerpt: str(raw.excerpt),
+    sourceUrl: str(raw.sourceUrl),
+    htmlUrl: str(raw.htmlUrl),
+  };
+}
+
+function toCaseResult(raw: unknown): VaquillCaseResult | null {
+  if (!isRecord(raw)) return null;
+  const passages = Array.isArray(raw.passages)
+    ? raw.passages.flatMap((p): VaquillCasePassage[] => {
+        if (!isRecord(p)) return [];
+        const opinionId = typeof p.opinionId === 'number' ? String(p.opinionId) : str(p.opinionId);
+        const text = str(p.text);
+        return opinionId && text ? [{ opinionId, text }] : [];
+      })
+    : [];
+  return { citation: str(raw.citation), title: str(raw.title), passages, url: str(raw.url) };
+}
+
+async function vaquillRequest(path: string, init: { method: 'GET' | 'POST'; body?: unknown }): Promise<unknown> {
   const apiKey = process.env.VAQUILL_API_KEY;
   if (!apiKey) return null;
 
@@ -47,7 +88,7 @@ async function vaquillRequest<T>(path: string, init: { method: 'GET' | 'POST'; b
   if (!response.ok) {
     throw new Error(`Vaquill API error: ${response.status} ${response.statusText}`);
   }
-  return (await response.json()) as T;
+  return (await response.json()) as unknown;
 }
 
 /** Search US statutes and regulations. Returns [] when VAQUILL_API_KEY is not set. */
@@ -56,20 +97,23 @@ export async function searchStatutes(
   limit: number = 5,
   excerptChars: number = 400
 ): Promise<VaquillStatuteResult[]> {
-  const data = await vaquillRequest<{ results?: VaquillStatuteResult[] }>('/api/v1/us/statutes/search', {
+  const data = await vaquillRequest('/api/v1/us/statutes/search', {
     method: 'POST',
     body: { query, limit, excerptChars },
   });
-  return Array.isArray(data?.results) ? data.results : [];
+  return resultsOf(data).flatMap((r) => {
+    const result = toStatuteResult(r);
+    return result ? [result] : [];
+  });
 }
 
 /** Fetch the plain text of one statute section. Returns null when disabled or empty. */
 export async function getSectionBody(actId: string): Promise<string | null> {
-  const data = await vaquillRequest<{ plain?: string; content?: string }>(
-    `/api/v1/us/statutes/section/${encodeURIComponent(actId)}/body`,
-    { method: 'GET' }
-  );
-  return data?.plain ?? data?.content ?? null;
+  const data = await vaquillRequest(`/api/v1/us/statutes/section/${encodeURIComponent(actId)}/body`, {
+    method: 'GET',
+  });
+  if (!isRecord(data)) return null;
+  return str(data.plain) ?? str(data.content) ?? null;
 }
 
 /** Search US court opinions. Returns [] when VAQUILL_API_KEY is not set. */
@@ -78,9 +122,12 @@ export async function searchCases(
   limit: number = 5,
   passages: number = 2
 ): Promise<VaquillCaseResult[]> {
-  const data = await vaquillRequest<{ results?: VaquillCaseResult[] }>('/api/v1/us/cases/search', {
+  const data = await vaquillRequest('/api/v1/us/cases/search', {
     method: 'POST',
     body: { query, limit, passages },
   });
-  return Array.isArray(data?.results) ? data.results : [];
+  return resultsOf(data).flatMap((r) => {
+    const result = toCaseResult(r);
+    return result ? [result] : [];
+  });
 }
